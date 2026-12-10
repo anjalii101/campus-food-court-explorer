@@ -208,9 +208,41 @@ Privileged actions are recorded in `admin_audit_events` (V10): who (`actor_user_
 - Applications additionally keep the reviewer, decision time, outcome and rejection reason on the row itself.
 - There is no HTTP endpoint for reading the audit trail yet; it is queried with SQL.
 
+### Append-only protection
+
+Audit events can be inserted and read, but not changed or removed. This is enforced in two independent layers.
+
+**Application.** `AdminAuditEventRepository` extends Spring Data's marker `Repository`, not `JpaRepository`. It
+declares exactly two operations:
+- `saveAndFlush(event)`, which inserts a new event;
+- `findByTargetTypeAndTargetIdOrderByOccurredAtAscIdAsc(...)`, the finder.
+
+No delete, deleteAll, batch or update method exists for application code to call. The entity is also `@Immutable`, so
+Hibernate never writes an UPDATE for a loaded event.
+
+**Database.** Triggers created by V10 reject, for every database role, any:
+- `UPDATE` statement on `admin_audit_events` (`trg_admin_audit_events_reject_update_delete`);
+- `DELETE` statement on `admin_audit_events` (same trigger);
+- `TRUNCATE admin_audit_events` (`trg_admin_audit_events_reject_truncate`).
+
+The triggers are statement-level, so even a statement that would match no rows fails, before any row is touched. The
+statement fails with SQLSTATE `P0001` and the message `admin_audit_events is append-only: <operation> is not allowed`,
+and its transaction rolls back. `INSERT` has no trigger and works normally. The actor's user row also cannot be deleted
+while events reference it (`ON DELETE RESTRICT`).
+
+**What this does not guarantee.** The triggers stop ordinary SQL from changing the audit trail. They do not stop the
+table owner or a superuser from deliberately disabling or dropping them (`ALTER TABLE … DISABLE TRIGGER`,
+`DROP TRIGGER`). Nor do they stop a superuser session with `session_replication_role = replica`, which skips triggers.
+By default Flyway uses the application's own datasource account, because no separate `spring.flyway.user` is
+configured. The runtime account therefore owns the table. Protecting the trail against someone holding those
+credentials would need a separate, less privileged runtime database role, which is not configured yet. A `DROP TABLE` or Flyway `clean` (which is disabled, `spring.flyway.clean-disabled=true`) would also
+remove the table.
+
 ## Database migration V10
 
-`V10__create_vendor_applications.sql` creates two tables. No existing table or migration was changed.
+`V10__create_vendor_applications.sql` creates two tables, plus the trigger function
+`admin_audit_events_reject_modification()` and its two triggers (see "Append-only protection"). No existing table or
+migration was changed.
 
 **`vendor_applications`**: columns as in the entity `VendorApplication`; all foreign keys `ON DELETE RESTRICT`
 (history never disappears by cascade).

@@ -21,8 +21,9 @@ import java.util.UUID;
 
 /**
  * One audited administrative action (table admin_audit_events, migration V10): who did what to which target, and
- * when. Append-only in the application: {@code @Immutable} (Hibernate never issues an UPDATE for it) and
- * {@link AdminAuditEventRepository} (offers no delete or update operation).
+ * when. Append-only at three levels: {@code @Immutable} (Hibernate never issues an UPDATE for it),
+ * {@link AdminAuditEventRepository} (offers no delete or update operation), and database triggers (reject UPDATE,
+ * DELETE and TRUNCATE on the table).
  */
 @Entity
 @Table(name = "admin_audit_events")
