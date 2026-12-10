@@ -10,6 +10,9 @@ import java.util.UUID;
  * only operations that exist are the two declared here. There are no delete, deleteAll, update or batch methods for
  * application code to call. ({@code saveAndFlush} is implemented by Spring Data's standard JPA repository; declaring
  * it here exposes just that one method.)
+ * <p>
+ * The database enforces the same rule independently: UPDATE, DELETE and TRUNCATE on admin_audit_events are rejected
+ * by triggers (migration V10), and the entity is {@code @Immutable}.
  */
 public interface AdminAuditEventRepository extends Repository<AdminAuditEvent, UUID> {
 

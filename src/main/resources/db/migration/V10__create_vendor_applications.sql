@@ -68,7 +68,7 @@ CREATE INDEX idx_vendor_applications_reviewed_by ON vendor_applications (reviewe
 
 -- Append-only audit trail of privileged (ROLE_ADMIN) actions. Each event is written in the same transaction as the
 -- action itself, so an action is never committed without its event, and an event is never committed for an action
--- that was rolled back.
+-- that was rolled back. Rows can only be inserted: UPDATE, DELETE and TRUNCATE are rejected by the triggers below.
 --   target_id : vendor_applications.id or outlets.id, according to target_type (no FK: the target is polymorphic)
 CREATE TABLE admin_audit_events (
     id            UUID         PRIMARY KEY,
@@ -88,3 +88,29 @@ CREATE TABLE admin_audit_events (
 
 CREATE INDEX idx_admin_audit_events_target ON admin_audit_events (target_type, target_id, occurred_at);
 CREATE INDEX idx_admin_audit_events_actor ON admin_audit_events (actor_user_id, occurred_at);
+
+-- Append-only enforcement in the database itself, independent of application code:
+--   * every UPDATE and every DELETE statement on admin_audit_events is rejected, even one that matches no rows
+--     (statement-level triggers fire once per statement, before any row is touched);
+--   * TRUNCATE is rejected (row-level triggers would not fire for TRUNCATE, so it needs its own trigger);
+--   * INSERT has no trigger and is unaffected.
+-- The rejected statement fails with SQLSTATE P0001 (raise_exception) and rolls back with its transaction.
+-- Limits: this protects against ordinary DML by any role. It does not stop the table owner or a superuser from
+-- deliberately disabling or dropping the triggers (ALTER TABLE ... DISABLE TRIGGER, DROP TRIGGER), nor a superuser
+-- session with session_replication_role = replica, which skips triggers.
+CREATE FUNCTION admin_audit_events_reject_modification() RETURNS trigger
+    LANGUAGE plpgsql AS
+$$
+BEGIN
+    RAISE EXCEPTION 'admin_audit_events is append-only: % is not allowed', TG_OP
+        USING HINT = 'Audit events can only be inserted. Record a new event instead of changing or removing one.';
+END;
+$$;
+
+CREATE TRIGGER trg_admin_audit_events_reject_update_delete
+    BEFORE UPDATE OR DELETE ON admin_audit_events
+    FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_events_reject_modification();
+
+CREATE TRIGGER trg_admin_audit_events_reject_truncate
+    BEFORE TRUNCATE ON admin_audit_events
+    FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_events_reject_modification();
