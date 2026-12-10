@@ -21,7 +21,8 @@ import java.util.Set;
  *   <li>at most one interval per ISO weekday (Monday = 1 ... Sunday = 7);</li>
  *   <li>a weekday that is not listed is closed;</li>
  *   <li>times are Asia/Kolkata wall-clock times and {@code closesAt} must be after {@code opensAt} on the same day:
- *       no overnight intervals and no split shifts.</li>
+ *       no overnight intervals and no split shifts;</li>
+ *   <li>times are whole seconds (no fractions of a second), so they are stored exactly.</li>
  * </ul>
  * An empty list closes the outlet on every day.
  */
@@ -38,6 +39,18 @@ public record UpdateOperatingHoursRequest(
         @AssertTrue(message = "closesAt must be after opensAt on the same day (overnight hours are not supported)")
         public boolean isClosingAfterOpening() {
             return opensAt == null || closesAt == null || closesAt.isAfter(opensAt);
+        }
+
+        /**
+         * Times are stored with less than nanosecond precision (TIME columns are written at millisecond precision), so
+         * a fraction of a second could be rounded on save: two different times could collapse into one (breaking the
+         * closing-after-opening rule in the database) and the response would differ from what was stored. Whole
+         * seconds are stored exactly.
+         */
+        @JsonIgnore
+        @AssertTrue(message = "opensAt and closesAt must not contain fractions of a second")
+        public boolean isWholeSeconds() {
+            return (opensAt == null || opensAt.getNano() == 0) && (closesAt == null || closesAt.getNano() == 0);
         }
     }
 

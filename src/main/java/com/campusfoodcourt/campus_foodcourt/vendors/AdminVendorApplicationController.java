@@ -34,7 +34,7 @@ public class AdminVendorApplicationController {
     @GetMapping
     public PageResponse<AdminVendorApplicationResponse> list(
             @RequestParam(required = false) VendorApplicationStatus status,
-            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
         return service.list(status, page, size);
     }
