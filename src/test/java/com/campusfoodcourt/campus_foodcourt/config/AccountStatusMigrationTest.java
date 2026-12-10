@@ -34,7 +34,7 @@ class AccountStatusMigrationTest {
         jdbc.update("insert into users (name, email, password, role) values ('Old Two', 'old-2@campus.test', 'p', 'ROLE_USER')");
 
         assertThat(flyway(dataSource, "latest").migrate().migrations).extracting(m -> m.version)
-                .containsExactly("7", "8", "9");
+                .containsExactly("7", "8", "9", "10");
     }
 
     @Test
