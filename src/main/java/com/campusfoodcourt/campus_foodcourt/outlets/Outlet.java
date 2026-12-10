@@ -6,10 +6,13 @@ import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -67,6 +70,8 @@ public class Outlet {
      */
     @Getter(AccessLevel.NONE)
     @ElementCollection(fetch = FetchType.LAZY)
+    // Listing a page of outlets loads the hours of up to 50 outlets per query instead of one query per outlet.
+    @BatchSize(size = 50)
     @CollectionTable(name = "outlet_operating_hours", joinColumns = @JoinColumn(name = "outlet_id"))
     @MapKeyColumn(name = "day_of_week")
     @Convert(converter = IsoDayOfWeekConverter.class, attributeName = "key")
@@ -136,6 +141,47 @@ public class Outlet {
     public void closeOn(DayOfWeek day, Clock clock) {
         operatingHours.remove(Objects.requireNonNull(day, "day"));
         touch(clock);
+    }
+
+    /**
+     * Replaces the whole weekly schedule: days in {@code hours} get exactly that interval, every other day becomes
+     * closed. Unchanged days are left untouched, so only real changes are written.
+     */
+    public void replaceOperatingHours(Map<DayOfWeek, OperatingHours> hours, Clock clock) {
+        Objects.requireNonNull(hours, "hours");
+        hours.forEach((day, interval) -> {
+            Objects.requireNonNull(day, "day");
+            Objects.requireNonNull(interval, "hours");
+        });
+        operatingHours.keySet().retainAll(hours.keySet());
+        hours.forEach((day, interval) -> {
+            if (!interval.equals(operatingHours.get(day))) {
+                operatingHours.put(day, interval);
+            }
+        });
+        touch(clock);
+    }
+
+    /**
+     * Whether the outlet is open for customers at {@code instant}: administratively ACTIVE, not manually closed, and
+     * {@code instant}, read as wall-clock time in {@link OperatingHours#ZONE} (Asia/Kolkata, never the JVM default
+     * zone), falls inside that weekday's interval. The opening time is inclusive and the closing time exclusive: an
+     * outlet with hours 09:00-17:00 is open at 09:00:00 and closed at 17:00:00. A day without hours is closed.
+     * <p>
+     * The owner's account status is not considered here; public listings already exclude outlets whose owner is not
+     * ACTIVE.
+     */
+    public boolean isOpenAt(Instant instant) {
+        if (status != OutletStatus.ACTIVE || manuallyClosed) {
+            return false;
+        }
+        ZonedDateTime local = instant.atZone(OperatingHours.ZONE);
+        OperatingHours hours = operatingHours.get(local.getDayOfWeek());
+        if (hours == null) {
+            return false;
+        }
+        LocalTime time = local.toLocalTime();
+        return !time.isBefore(hours.opensAt()) && time.isBefore(hours.closesAt());
     }
 
     /** Empty when the outlet is closed on that day. */
