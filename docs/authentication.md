@@ -84,9 +84,15 @@ existed, has been removed. It was never released.
 **Recommended client flow.** On startup a v1 client calls `POST /api/v1/auth/refresh`. That call either succeeds, or
 returns 401 having already resolved and deleted any pending cookie (unless the account is suspended, in which case
 the cookies are kept and migration would be refused as well). Only after a 401 does the client call
-`POST /api/auth/migrate-session`, once, followed by `POST /api/v1/auth/refresh` to adopt the pending session. Calls must
-be single-flight, exactly like refresh, because two concurrent calls with the same token trigger reuse detection and
-end that session. A 401 from either step means the user must log in.
+`POST /api/auth/migrate-session`, once, followed by `POST /api/v1/auth/refresh` to adopt the pending session. A 401 from
+either step means the user must log in.
+
+**Clients must serialise every authentication operation.** Login, register, refresh, migration and logout, under both
+API prefixes, must run one at a time per browser: start the next one only after the previous response has arrived
+and its `Set-Cookie` headers have been applied. In particular, never send a logout while a migration (or a refresh)
+is still in flight; wait for it to finish, then log out. Two concurrent calls with the same refresh token trigger
+reuse detection and end that session, and a migration that overlaps a logout can bring the session back (see
+"Concurrent logout and migration" below).
 
 **Logout.**
 - **v1:** `POST /api/v1/auth/logout` revokes the family of **every** refresh cookie it receives: the primary and the
@@ -97,15 +103,27 @@ end that session. A 401 from either step means the user must log in.
 - **Not revoked:** a cookie a route never receives is deleted without being revoked, because its token is never sent
   there. That is the legacy cookie for a v1 logout, and the v1 and pending cookies for a legacy logout.
 
-**Remaining limitations.** Each case below can leave a session valid on the server with no browser copy, until its
-rolling inactivity expiry:
+**Remaining limitations.** Each case below leaves a session valid on the server, until its rolling inactivity expiry,
+that the logout or migration did not end. In all but one of them the browser has no copy of it; the exception is the
+concurrent logout and migration, where the browser can keep a copy and resume the session:
 - **Approved "logout clears both" policy:** a logout through one version while the browser also holds the other
-  version's cookie. This includes a legacy logout while a pending cookie exists.
+  version's cookie. This includes a legacy logout while a pending cookie exists. No browser copy remains.
 - **Concurrent logout and migration:** a v1 logout running at the same time as a migration
   (`SessionMigrationConcurrencyTest.v1LogoutRacingAMigrationCannotRevokeTheNewPendingSession`). The logout cannot see a
-  pending cookie that does not exist yet.
+  pending cookie that does not exist yet, so it cannot revoke the migrated session. What the browser keeps depends on
+  which response it applies last:
+  - **Migration response first, then the logout response:** the logout deletes the new pending cookie. The migrated
+    session stays valid on the server, but the browser has no copy.
+  - **Logout response first, then the migration response:** the migration's `Set-Cookie` creates the pending cookie
+    **after** the logout cleared the cookies. The browser therefore holds a valid `refresh_token_pending` after the
+    user logged out, and the next `POST /api/v1/auth/refresh` promotes it: **the session resumes, the user is signed in
+    again.** On a shared computer the next person to open the application gets the previous user's session.
+
+  The server cannot tell these orders apart, so this is prevented on the client: authentication operations must be
+  serialised (see "Clients must serialise every authentication operation" above), and a logout must wait until any
+  migration has completed.
 - **Migrating twice without a v1 refresh in between:** the second pending cookie replaces the first. A legacy-path
-  request cannot see the pending cookie.
+  request cannot see the pending cookie. No browser copy of the first pending session remains.
 
 All of these require a client that deviates from the flow above. (A refresh rejected for a suspended account used to
 delete the cookie while the family stayed active; that gap is closed, see [Account status](#account-status).)

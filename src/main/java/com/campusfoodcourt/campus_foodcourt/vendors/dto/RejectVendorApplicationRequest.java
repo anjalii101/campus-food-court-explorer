@@ -1,5 +1,6 @@
 package com.campusfoodcourt.campus_foodcourt.vendors.dto;
 
+import com.campusfoodcourt.campus_foodcourt.validation.InputText;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -8,7 +9,8 @@ import jakarta.validation.constraints.Size;
 
 /**
  * Rejects a PENDING application. The reason is shown to the applicant, so it must be meaningful: at least
- * {@value #MIN_REASON_LENGTH} characters once surrounding whitespace is removed, at most 1000.
+ * {@value #MIN_REASON_LENGTH} characters once leading and trailing Unicode whitespace is removed, at most 1000. The
+ * whitespace is removed before validation ({@link InputText#strip}), so the length rules apply to the stored value.
  */
 public record RejectVendorApplicationRequest(
         @NotNull @PositiveOrZero Long version,
@@ -18,4 +20,8 @@ public record RejectVendorApplicationRequest(
         String reason) {
 
     public static final int MIN_REASON_LENGTH = 10;
+
+    public RejectVendorApplicationRequest {
+        reason = InputText.strip(reason);
+    }
 }

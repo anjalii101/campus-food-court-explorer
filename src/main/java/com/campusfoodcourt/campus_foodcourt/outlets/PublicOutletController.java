@@ -26,7 +26,7 @@ public class PublicOutletController {
     /** Visible outlets sorted by name; {@code size} is 1-50 (larger values are rejected with 400). */
     @GetMapping
     public PageResponse<PublicOutletResponse> list(
-            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
         return discovery.list(page, size);
     }

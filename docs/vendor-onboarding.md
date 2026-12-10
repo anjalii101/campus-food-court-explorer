@@ -85,7 +85,8 @@ writes share one transaction.
 
 `reject` locks only the application row. It then checks `PENDING` and the version, sets `REJECTED` with the trimmed
 reason, the reviewer and the decision time (one `UPDATE`, version incremented), writes the audit event and commits. The
-reason must contain at least 10 characters after trimming, and at most 1000. The applicant can read it.
+reason must contain at least 10 characters after leading and trailing Unicode whitespace is removed, and at most
+1000. The applicant can read it.
 
 ### Concurrency
 
@@ -127,7 +128,9 @@ version, so a vendor's edit that started before it is refused rather than silent
 Unchanged design (V4): at most **one** interval per ISO weekday (Monday = 1 … Sunday = 7). A day without an interval is
 closed. Times are Asia/Kolkata wall-clock times. `closesAt` must be after `opensAt` on the same day: no overnight
 intervals, no split shifts. `PUT /api/v1/vendor/outlet/hours` replaces the whole week; an empty list closes every day.
-Invalid schedules (duplicate day, day outside 1–7, closing not after opening, unparsable time) are answered with 400.
+Times are whole seconds: a fraction of a second (for example `09:00:00.5`) is rejected, because `TIME` values are
+stored at millisecond precision and finer values would be rounded on save. Invalid schedules (duplicate day, day
+outside 1–7, closing not after opening, fraction of a second, unparsable time) are answered with 400.
 
 ### Manual closure vs. suspension
 
@@ -153,8 +156,9 @@ openNow, operatingHours`. It never contains the owner's user id, name or account
 the version, timestamps or application data. The contact fields are the outlet's business contact details, as entered
 on the application or by the vendor.
 
-Lists are sorted by name ignoring case (then by id, so pages are stable). They are paginated with `page` (≥ 0) and
-`size` (1–50, default 20); larger sizes are rejected with 400. A page loads the hours of all its outlets in batched
+Lists are sorted by name ignoring case (then by id, so pages are stable). They are paginated with `page` (0–42,949,672) and
+`size` (1–50, default 20); values outside these ranges are rejected with 400. The page limit, which applies to every
+list endpoint, keeps the row offset (`page × size`) within the range the database query API accepts. A page loads the hours of all its outlets in batched
 queries, not one query per outlet.
 
 `openNow` = outlet `ACTIVE` ∧ not manually closed ∧ today has an interval ∧ `opensAt ≤ now < closesAt`. "Today" and
@@ -166,6 +170,8 @@ inclusive and the closing time exclusive. No hours means closed.
 All new endpoints are under `/api/v1`. Errors are RFC 9457 problem responses. 409 responses carry a stable `code`:
 `STALE_VERSION`, `INVALID_STATE`, `DUPLICATE_APPLICATION`, `APPLICANT_NOT_ACTIVE`, `APPLICANT_NOT_ELIGIBLE`,
 `OUTLET_NAME_TAKEN`, `VENDOR_ALREADY_HAS_OUTLET`. Validation errors (400) list the offending fields under `errors`.
+Leading and trailing Unicode whitespace (including no-break and ideographic spaces) is removed from text fields before
+they are validated, so a name, location or rejection reason made only of whitespace is a 400.
 SQL, constraint names and stack traces are never returned.
 
 | Method & path | Access | Notes |
