@@ -34,12 +34,22 @@ public record AuthProperties(@NotNull Duration refreshTokenTtl,
         }
     }
 
-    /** Attributes of the HttpOnly refresh-token cookie. */
-    public record Cookie(@NotBlank String name, @NotBlank String path, boolean secure, @NotBlank String sameSite) {
+    /**
+     * Attributes of the HttpOnly refresh-token cookie.
+     *
+     * @param path       cookie path for the current API ({@code /api/v1/auth})
+     * @param legacyPath cookie path for the deprecated API ({@code /api/auth}); must differ from {@code path}
+     */
+    public record Cookie(@NotBlank String name, @NotBlank String path, @NotBlank String legacyPath, boolean secure,
+                         @NotBlank String sameSite) {
 
         private static final Set<String> SAME_SITE_VALUES = Set.of("Strict", "Lax", "None");
 
         public Cookie {
+            if (path != null && path.equals(legacyPath)) {
+                throw new IllegalArgumentException(
+                        "app.auth.cookie.path and app.auth.cookie.legacy-path must be different");
+            }
             if (sameSite != null && !SAME_SITE_VALUES.contains(sameSite)) {
                 throw new IllegalArgumentException("app.auth.cookie.same-site must be one of " + SAME_SITE_VALUES);
             }
