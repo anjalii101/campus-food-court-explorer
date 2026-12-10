@@ -27,7 +27,7 @@ public class UserDetailsServiceImpl implements UserDetailsService {
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
-        return new AccountUserDetails(user.getEmail(), user.getPassword(),
+        return new AccountUserDetails(user.getId(), user.getEmail(), user.getPassword(),
                 user.isActive() || user.getAccountStatus() == AccountStatus.SUSPENDED,   // enabled
                 user.getAccountStatus() != AccountStatus.SUSPENDED,                      // not locked
                 AuthorityUtils.createAuthorityList(user.getRole()),

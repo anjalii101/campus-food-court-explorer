@@ -1,12 +1,14 @@
 package com.campusfoodcourt.campus_foodcourt.config;
 
 import com.campusfoodcourt.campus_foodcourt.CampusFoodcourtApplication;
+import com.campusfoodcourt.campus_foodcourt.audit.AdminAuditEvent;
 import com.campusfoodcourt.campus_foodcourt.auth.RefreshToken;
 import com.campusfoodcourt.campus_foodcourt.entity.User;
 import com.campusfoodcourt.campus_foodcourt.menu.Dish;
 import com.campusfoodcourt.campus_foodcourt.outlets.Outlet;
 import com.campusfoodcourt.campus_foodcourt.reviews.Review;
 import com.campusfoodcourt.campus_foodcourt.support.TestDatabase;
+import com.campusfoodcourt.campus_foodcourt.vendors.VendorApplication;
 import jakarta.persistence.Entity;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
@@ -48,7 +50,8 @@ class SchemaMappingCompatibilityTest {
 
     /** Entities whose tables are created by the current Flyway migrations: every entity in the application. */
     private static final List<Class<?>> MIGRATED_ENTITIES = List.of(
-            User.class, RefreshToken.class, Outlet.class, Dish.class, Review.class);
+            User.class, RefreshToken.class, Outlet.class, Dish.class, Review.class, VendorApplication.class,
+            AdminAuditEvent.class);
 
     /** Catalogue entities plus User, which the catalogue tables reference by foreign key. */
     private static final List<Class<?>> CATALOGUE_ENTITIES = List.of(User.class, Outlet.class, Dish.class, Review.class);
@@ -75,14 +78,15 @@ class SchemaMappingCompatibilityTest {
     void migrationsApplyCleanlyToAnEmptyDatabase() {
         assertThat(firstMigration.success).isTrue();
         assertThat(firstMigration.migrations).extracting(m -> m.version)
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(firstMigration.migrations).extracting(m -> m.filepath)
                 .anyMatch(p -> p.endsWith("V4__create_outlets.sql"))
                 .anyMatch(p -> p.endsWith("V5__create_dishes.sql"))
                 .anyMatch(p -> p.endsWith("V6__create_reviews.sql"))
                 .anyMatch(p -> p.endsWith("V7__add_user_account_status.sql"))
                 .anyMatch(p -> p.endsWith("V8__add_account_deactivated_revocation_reason.sql"))
-                .anyMatch(p -> p.endsWith("V9__add_user_token_version.sql"));
+                .anyMatch(p -> p.endsWith("V9__add_user_token_version.sql"))
+                .anyMatch(p -> p.endsWith("V10__create_vendor_applications.sql"));
     }
 
     @Test
@@ -142,6 +146,51 @@ class SchemaMappingCompatibilityTest {
                 assertThat(databaseColumns).as("columns created by the migration for %s", table)
                         .isEqualTo(expectedColumns);
                 assertThat(mappedColumns).as("columns mapped by JPA for %s", table).isEqualTo(expectedColumns);
+            });
+        });
+    }
+
+    /** Exact columns of the V10 tables, and which of them are NOT NULL in the database. */
+    private static final Map<String, Set<String>> VENDOR_ONBOARDING_COLUMNS = Map.of(
+            "vendor_applications", Set.of("id", "applicant_user_id", "status", "proposed_name", "proposed_description",
+                    "proposed_location", "proposed_contact_phone", "proposed_contact_email", "outlet_id",
+                    "reviewed_by_user_id", "reviewed_at", "rejection_reason", "version", "created_at", "updated_at"),
+            "admin_audit_events", Set.of("id", "actor_user_id", "action", "target_type", "target_id", "occurred_at"));
+
+    private static final Map<String, Set<String>> VENDOR_ONBOARDING_NOT_NULL = Map.of(
+            "vendor_applications", Set.of("id", "applicant_user_id", "status", "proposed_name", "proposed_location",
+                    "version", "created_at", "updated_at"),
+            "admin_audit_events", Set.of("id", "actor_user_id", "action", "target_type", "target_id", "occurred_at"));
+
+    @Test
+    void vendorOnboardingEntitiesMapExactlyTheColumnsOfTheirTables() {
+        withMetadata(cleanDatabase, List.of(VendorApplication.class, AdminAuditEvent.class), metadata -> {
+            Map<String, Table> mappedTables = Map.of(
+                    "vendor_applications", metadata.getEntityBinding(VendorApplication.class.getName()).getTable(),
+                    "admin_audit_events", metadata.getEntityBinding(AdminAuditEvent.class.getName()).getTable());
+
+            JdbcTemplate jdbc = new JdbcTemplate(cleanDatabase);
+            VENDOR_ONBOARDING_COLUMNS.forEach((table, expectedColumns) -> {
+                Table mapped = mappedTables.get(table);
+                assertThat(mapped.getName()).as("table mapped for %s", table).isEqualTo(table);
+
+                Set<String> databaseColumns = new HashSet<>(jdbc.queryForList("select column_name from"
+                        + " information_schema.columns where table_schema = 'public' and table_name = ?",
+                        String.class, table));
+                Set<String> mappedColumns = mapped.getColumns().stream().map(Column::getName)
+                        .collect(Collectors.toSet());
+                assertThat(databaseColumns).as("columns created by V10 for %s", table).isEqualTo(expectedColumns);
+                assertThat(mappedColumns).as("columns mapped by JPA for %s", table).isEqualTo(expectedColumns);
+
+                Set<String> databaseNotNull = new HashSet<>(jdbc.queryForList("select column_name from"
+                        + " information_schema.columns where table_schema = 'public' and table_name = ?"
+                        + " and is_nullable = 'NO'", String.class, table));
+                Set<String> mappedNotNull = mapped.getColumns().stream().filter(c -> !c.isNullable())
+                        .map(Column::getName).collect(Collectors.toSet());
+                assertThat(databaseNotNull).as("NOT NULL columns in V10 for %s", table)
+                        .isEqualTo(VENDOR_ONBOARDING_NOT_NULL.get(table));
+                assertThat(mappedNotNull).as("non-nullable JPA columns for %s", table)
+                        .isEqualTo(VENDOR_ONBOARDING_NOT_NULL.get(table));
             });
         });
     }

@@ -9,12 +9,17 @@ import com.campusfoodcourt.campus_foodcourt.auth.ratelimit.AuthRateLimiter;
 import com.campusfoodcourt.campus_foodcourt.security.JwtAuthenticationFilter;
 import com.campusfoodcourt.campus_foodcourt.security.JwtUtils;
 import com.campusfoodcourt.campus_foodcourt.security.ProblemResponses;
+import com.campusfoodcourt.campus_foodcourt.security.Roles;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
+import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -39,6 +44,22 @@ import java.util.stream.Stream;
 
 /**
  * Stateless security, deny by default.
+ *
+ * <h2>Roles</h2>
+ * Every user has exactly one stored role ({@link Roles}). The {@link RoleHierarchy} {@code ROLE_VENDOR > ROLE_USER}
+ * gives vendors every student capability; {@code ROLE_ADMIN} is not part of the hierarchy and has administrative
+ * permissions only. The hierarchy applies to the URL rules below and to {@code @PreAuthorize} method security.
+ * <p>
+ * URL rules (first match wins):
+ * <ul>
+ *   <li>{@code /api/v1/admin/**}: ROLE_ADMIN.</li>
+ *   <li>{@code /api/v1/vendor/**}: ROLE_VENDOR (a vendor's own outlet).</li>
+ *   <li>{@code /api/v1/vendor-applications/**}: ROLE_USER (vendors inherit it, so they can read their own history;
+ *       submitting additionally requires the stored role to be exactly ROLE_USER, checked by the service).</li>
+ *   <li>{@code GET /api/v1/outlets} and {@code GET /api/v1/outlets/{id}}: public.</li>
+ *   <li>everything else: any authenticated user.</li>
+ * </ul>
+ * Services repeat the role requirement with {@code @PreAuthorize}, so a future controller cannot bypass it.
  *
  * <h2>CSRF</h2>
  * CSRF is a risk only where the browser attaches a credential automatically, i.e. a cookie.
@@ -81,6 +102,20 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder(authProperties.bcryptStrength());
     }
 
+    /** {@code ROLE_VENDOR > ROLE_USER}. Used by the URL rules (picked up from the context) and by method security. */
+    @Bean
+    static RoleHierarchy roleHierarchy() {
+        return RoleHierarchyImpl.fromHierarchy(Roles.HIERARCHY);
+    }
+
+    /** Makes {@code @PreAuthorize("hasRole(...)")} honour the same role hierarchy as the URL rules. */
+    @Bean
+    static MethodSecurityExpressionHandler methodSecurityExpressionHandler(RoleHierarchy roleHierarchy) {
+        DefaultMethodSecurityExpressionHandler handler = new DefaultMethodSecurityExpressionHandler();
+        handler.setRoleHierarchy(roleHierarchy);
+        return handler;
+    }
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtUtils jwtUtils,
                                                    UserDetailsService userDetailsService,
@@ -108,8 +143,13 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, COOKIE_AUTH_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, AuthApiPaths.both(AuthApiPaths.CSRF)).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/outlets", "/api/v1/outlets/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/error").permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/vendor/**").hasRole("VENDOR")
+                        .requestMatchers("/api/v1/vendor-applications", "/api/v1/vendor-applications/**")
+                        .hasRole("USER")
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, e) -> {
