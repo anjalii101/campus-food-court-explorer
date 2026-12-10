@@ -16,9 +16,10 @@ import java.time.Duration;
  * @param maxTrackedClients hard cap on the number of distinct clients tracked <b>per endpoint</b>; bounds memory
  * @param ipv6PrefixLength  IPv6 clients are grouped by this prefix (64 = one subscriber/LAN), because a single
  *                          user can trivially rotate through the addresses of their own /64
- * @param login             limit for {@code POST /api/auth/login}
- * @param register          limit for {@code POST /api/auth/register}
- * @param refresh           limit for {@code POST /api/auth/refresh}
+ * @param login             limit for {@code POST /api/v1/auth/login} and {@code POST /api/auth/login} (one shared budget)
+ * @param register          limit for {@code POST /api/v1/auth/register} and {@code POST /api/auth/register} (one shared budget)
+ * @param refresh           limit for {@code POST /api/v1/auth/refresh}, {@code POST /api/auth/refresh} and
+ *                          {@code POST /api/auth/migrate-session} (one shared budget)
  */
 @Validated
 @ConfigurationProperties(prefix = "app.auth.rate-limit")

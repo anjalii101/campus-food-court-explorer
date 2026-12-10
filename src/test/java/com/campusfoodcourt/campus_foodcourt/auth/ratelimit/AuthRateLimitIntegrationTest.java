@@ -238,6 +238,61 @@ class AuthRateLimitIntegrationTest extends AbstractAuthApiTest {
         assertThat(statuses).containsExactly(401, 401, 401, 429);
     }
 
+    // ------------------------------------------------------------------ API versions share one budget
+
+    @Test
+    void legacyAndV1LoginShareOneBudgetPerClient() throws Exception {
+        String email = registerUser();
+        String client = newClient();
+        login(client, email, PASSWORD).andExpect(status().isOk());                      // legacy 1
+        loginAt("/api/v1/auth/login", client, email).andExpect(status().isOk());       // v1     2
+        login(client, email, PASSWORD).andExpect(status().isOk());                      // legacy 3
+
+        // Limit is 3: the next attempt is refused under either prefix.
+        loginAt("/api/v1/auth/login", client, email).andExpect(status().isTooManyRequests());
+        login(client, email, PASSWORD).andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Deprecation"));
+    }
+
+    @Test
+    void v1RegisterAndRefreshAreLimitedToo() throws Exception {
+        String client = newClient();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(from(client, withCsrf(jsonPost("/api/v1/auth/register",
+                    Map.of("name", "Limited", "email", uniqueEmail(), "password", PASSWORD)))))
+                    .andExpect(status().isCreated());
+        }
+        register(client, uniqueEmail()).andExpect(status().isTooManyRequests()); // legacy path, same budget
+
+        String refreshClient = newClient();
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(from(refreshClient, withCsrf(post("/api/v1/auth/refresh"))))
+                    .andExpect(status().isUnauthorized()); // no cookie: still counted
+        }
+        mvc.perform(from(refreshClient, withCsrf(post("/api/v1/auth/refresh"))))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void sessionMigrationSpendsTheSharedRefreshBudget() throws Exception {
+        String client = newClient();
+        refresh(client, "no-such-token").andExpect(status().isUnauthorized());                 // legacy refresh 1
+        mvc.perform(from(client, withCsrf(post("/api/v1/auth/refresh"))))
+                .andExpect(status().isUnauthorized());                                         // v1 refresh     2
+        mvc.perform(from(client, withCsrf(post("/api/auth/migrate-session"))))
+                .andExpect(status().isUnauthorized());                                         // migration      3
+
+        // Limit is 3: the migration and both refresh routes are now refused for this client.
+        mvc.perform(from(client, withCsrf(post("/api/auth/migrate-session"))))
+                .andExpect(status().isTooManyRequests()).andExpect(header().exists("Deprecation"));
+        refresh(client, "no-such-token").andExpect(status().isTooManyRequests());
+        mvc.perform(from(client, withCsrf(post("/api/v1/auth/refresh")))).andExpect(status().isTooManyRequests());
+    }
+
+    private ResultActions loginAt(String path, String client, String email) throws Exception {
+        return mvc.perform(from(client, withCsrf(jsonPost(path, Map.of("email", email, "password", PASSWORD)))));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static String newClient() {

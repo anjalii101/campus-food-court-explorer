@@ -3,6 +3,7 @@ package com.campusfoodcourt.campus_foodcourt.auth;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -44,7 +45,8 @@ class PropertiesValidationTest {
 
     @Test
     void rejectsNonPositiveRefreshTtl() {
-        AuthProperties.Cookie cookie = new AuthProperties.Cookie("refresh_token", "/api/auth", true, "Strict");
+        AuthProperties.Cookie cookie = new AuthProperties.Cookie("refresh_token", "/api/v1/auth", "/api/auth", true,
+                "Strict");
         assertThatThrownBy(() -> new AuthProperties(Duration.ZERO, 12, cookie))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("refresh-token-ttl");
         assertThatThrownBy(() -> new AuthProperties(Duration.ofDays(-1), 12, cookie))
@@ -54,10 +56,30 @@ class PropertiesValidationTest {
 
     @Test
     void rejectsInvalidSameSiteAndInsecureSameSiteNone() {
-        assertThatThrownBy(() -> new AuthProperties.Cookie("refresh_token", "/api/auth", true, "strictest"))
+        assertThatThrownBy(() -> new AuthProperties.Cookie("refresh_token", "/api/v1/auth", "/api/auth", true,
+                "strictest"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AuthProperties.Cookie("refresh_token", "/api/auth", false, "None"))
+        assertThatThrownBy(() -> new AuthProperties.Cookie("refresh_token", "/api/v1/auth", "/api/auth", false,
+                "None"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("requires");
+    }
+
+    @Test
+    void currentAndLegacyCookiePathsMustDiffer() {
+        assertThatThrownBy(() -> new AuthProperties.Cookie("refresh_token", "/api/auth", "/api/auth", true, "Strict"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("legacy-path");
+    }
+
+    @Test
+    void legacyApiSunsetMustBeAfterDeprecation() {
+        Instant deprecated = Instant.parse("2026-11-29T00:00:00Z");
+        assertThatThrownBy(() -> new LegacyAuthApiProperties(deprecated,
+                deprecated))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sunset-at");
+        assertThatCode(() -> new LegacyAuthApiProperties(deprecated, null))
+                .doesNotThrowAnyException();
     }
 }

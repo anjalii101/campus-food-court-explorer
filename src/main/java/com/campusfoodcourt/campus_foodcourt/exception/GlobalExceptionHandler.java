@@ -2,10 +2,13 @@ package com.campusfoodcourt.campus_foodcourt.exception;
 
 import com.campusfoodcourt.campus_foodcourt.auth.InvalidRefreshTokenException;
 import com.campusfoodcourt.campus_foodcourt.auth.RefreshTokenCookies;
+import com.campusfoodcourt.campus_foodcourt.auth.SuspendedAccountRefreshException;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -34,12 +37,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Invalid credentials");
     }
 
-    /** A rejected refresh token is also removed from the browser. */
+    private static final String INVALID_REFRESH_TOKEN = "Invalid or expired refresh token";
+
+    /** A rejected refresh token is also removed from the browser (the cookie of the API version that was called). */
     @ExceptionHandler(InvalidRefreshTokenException.class)
-    ResponseEntity<ProblemDetail> handleInvalidRefreshToken(InvalidRefreshTokenException e) {
+    ResponseEntity<ProblemDetail> handleInvalidRefreshToken(InvalidRefreshTokenException e, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())
-                .body(ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token"));
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear(request).stream()
+                        .map(ResponseCookie::toString).toArray(String[]::new))
+                .body(ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, INVALID_REFRESH_TOKEN));
+    }
+
+    /**
+     * A valid session whose owner is SUSPENDED: the same 401 and body as an invalid token, but <b>no</b> Set-Cookie, so
+     * the browser keeps its refresh cookies (primary, pending or legacy) and the session resumes after reactivation.
+     * Being the more specific handler, it takes precedence over {@link #handleInvalidRefreshToken}.
+     */
+    @ExceptionHandler(SuspendedAccountRefreshException.class)
+    ResponseEntity<ProblemDetail> handleSuspendedAccountRefresh(SuspendedAccountRefreshException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, INVALID_REFRESH_TOKEN));
     }
 
     @ExceptionHandler(EmailAlreadyInUseException.class)
