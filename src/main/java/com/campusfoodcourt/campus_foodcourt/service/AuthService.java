@@ -3,6 +3,7 @@ package com.campusfoodcourt.campus_foodcourt.service;
 import com.campusfoodcourt.campus_foodcourt.auth.InvalidRefreshTokenException;
 import com.campusfoodcourt.campus_foodcourt.auth.JwtProperties;
 import com.campusfoodcourt.campus_foodcourt.auth.RefreshTokenService;
+import com.campusfoodcourt.campus_foodcourt.auth.SuspendedAccountRefreshException;
 import com.campusfoodcourt.campus_foodcourt.dto.AuthRequest;
 import com.campusfoodcourt.campus_foodcourt.dto.AuthResponse;
 import com.campusfoodcourt.campus_foodcourt.entity.AccountStatus;
@@ -21,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Registration, login, refresh and logout.
@@ -139,6 +141,63 @@ public class AuthService {
         return outcome.response();
     }
 
+
+    /**
+     * Refresh with an optional <b>pending</b> token (a legacy session migrated by {@code POST /api/auth/migrate-session}
+     * and not yet adopted). Precedence, decided here on the server, where both tokens are visible:
+     * <ol>
+     *   <li>A <b>usable primary</b> always wins: it is rotated as usual, and a pending token from a <i>different</i>
+     *       family is discarded ({@link RefreshTokenService#discardSession}: family revoked, or reuse-detected if it
+     *       was already rotated). A pending token of the primary's own family is a stale copy and is only dropped,
+     *       never used to revoke the session that was just refreshed.
+     *       <br><b>Exception:</b> a valid (unrevoked, unexpired) pending token whose owner is SUSPENDED is
+     *       <b>kept</b>: it is neither rotated nor revoked, and {@link PendingRefresh#keepPendingCookie()} tells the
+     *       caller not to delete its cookie. Once that owner is ACTIVE again, the next refresh with both cookies
+     *       discards it by this same rule. An expired, revoked or replayed pending token is handled exactly as
+     *       before, whatever its owner's status.</li>
+     *   <li>A <b>suspended primary</b> (a valid token whose owner is SUSPENDED,
+     *       {@link SuspendedAccountRefreshException}) is still the browser's session, only blocked for now: it keeps
+     *       precedence and the request fails with that exception. The pending token is neither promoted nor discarded,
+     *       nothing is rotated or revoked, and no cookie is deleted, so the same session resumes after reactivation
+     *       (and then wins over the pending one by rule 1).</li>
+     *   <li>No usable primary (absent, or rejected as unknown, expired, revoked, replayed, or with an owner that is
+     *       neither ACTIVE nor SUSPENDED): the pending token is <b>promoted</b> by rotating it with the normal refresh
+     *       rules. If its owner is SUSPENDED, that is again a {@link SuspendedAccountRefreshException}: the pending
+     *       session and its cookie are kept for reactivation.</li>
+     *   <li>Neither usable: {@link InvalidRefreshTokenException} (401), as for an ordinary failed refresh.</li>
+     * </ol>
+     * Every step reuses {@link #refresh(String)}, so rotation, reuse detection, account-status checks and access-token
+     * minting are exactly those of a normal refresh. When the refresh succeeds and a pending cookie was sent, the
+     * caller deletes it unless {@link PendingRefresh#keepPendingCookie()} is set (the suspended exception above).
+     */
+    public PendingRefresh refresh(String primaryToken, String pendingToken) {
+        if (pendingToken == null) {
+            return new PendingRefresh(refresh(primaryToken), false); // no pending session: the ordinary refresh
+        }
+        if (primaryToken != null) {
+            Optional<UUID> primaryFamily = refreshTokenService.familyOf(primaryToken);
+            try {
+                AuthResponse refreshed = refresh(primaryToken);
+                boolean pendingKept = !refreshTokenService.familyOf(pendingToken).equals(primaryFamily)
+                        && !refreshTokenService.discardSession(pendingToken);
+                return new PendingRefresh(refreshed, pendingKept);
+            } catch (SuspendedAccountRefreshException primarySuspended) {
+                // Not conclusively unusable: a valid session that resumes on reactivation, so it keeps precedence.
+                // Nothing was written (no rotation, no discard of the pending session) and both cookies are kept.
+                throw primarySuspended;
+            } catch (InvalidRefreshTokenException primaryRejected) {
+                // Fall through: the primary is conclusively unusable, so the pending session may take its place.
+            }
+        }
+        return new PendingRefresh(refresh(pendingToken), false); // promoted: the pending cookie is now redundant
+    }
+
+    /**
+     * Result of {@link #refresh(String, String)}: the authentication response, and whether the pending cookie must be
+     * kept (a SUSPENDED owner's valid pending session beside a refreshed primary) rather than deleted.
+     */
+    public record PendingRefresh(AuthResponse response, boolean keepPendingCookie) {
+    }
 
     /** Ends the session the refresh token belongs to. Already-issued access tokens expire on their own. */
     public void logout(String refreshToken) {

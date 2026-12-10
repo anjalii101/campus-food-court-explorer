@@ -140,7 +140,12 @@ class AccountStatusEnforcementTest extends AbstractAuthApiTest {
         MvcResult result = refresh(session.refreshToken()).andExpect(status().isUnauthorized()).andReturn();
 
         assertThat(json(result).has("token")).isFalse();
-        assertThat(setCookieHeader(result, REFRESH_COOKIE).orElseThrow()).contains("Max-Age=0");
+        if (inactive == AccountStatus.SUSPENDED) {
+            // F5: the suspended session is kept, so the browser keeps its cookie too.
+            assertThat(result.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        } else {
+            assertThat(setCookieHeader(result, REFRESH_COOKIE).orElseThrow()).contains("Max-Age=0");
+        }
         // No rotation was committed: no successor, and the presented token was not marked ROTATED.
         assertThat(jdbc.queryForObject("select count(*) from refresh_tokens where family_id = ?", Integer.class,
                 family)).isOne();
