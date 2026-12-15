@@ -53,13 +53,21 @@ class DishPersistenceTest extends AbstractCatalogIntegrationTest {
     @Test
     void pricesInPaiseRoundTripExactly() {
         Outlet outlet = savedOutlet();
-        // 1 paisa, an ordinary price (Rs 123.45), a value a double cannot represent exactly, and the BIGINT maximum.
-        long[] prices = {1L, 12_345L, 9_007_199_254_740_993L, Long.MAX_VALUE};
+        // 1 paisa, an ordinary price (Rs 123.45), and both sides of the Rs 10,000 ceiling (V11). Values beyond the
+        // ceiling can no longer be stored, so exactness is shown at the boundary; the column stays BIGINT (below).
+        long[] prices = {1L, 12_345L, Dish.MAX_PRICE_PAISE - 1, Dish.MAX_PRICE_PAISE};
         for (long price : prices) {
             UUID id = dishes.saveAndFlush(newDish(outlet, price)).getId();
             assertThat(jdbc.queryForObject("select price_paise from dishes where id = ?", Long.class, id)).isEqualTo(price);
             assertThat(dishes.findById(id).orElseThrow().getPricePaise()).isEqualTo(price);
         }
+    }
+
+    @Test
+    void priceColumnIsStillAnIntegerBigint() {
+        // Money stays an exact integer number of paise (master spec): never numeric with a scale, never floating point.
+        assertThat(jdbc.queryForObject("select data_type from information_schema.columns where table_schema = 'public'"
+                + " and table_name = 'dishes' and column_name = 'price_paise'", String.class)).isEqualTo("bigint");
     }
 
     @Test

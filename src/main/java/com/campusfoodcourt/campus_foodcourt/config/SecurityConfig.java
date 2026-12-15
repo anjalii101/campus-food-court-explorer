@@ -57,6 +57,8 @@ import java.util.stream.Stream;
  *   <li>{@code /api/v1/vendor-applications/**}: ROLE_USER (vendors inherit it, so they can read their own history;
  *       submitting additionally requires the stored role to be exactly ROLE_USER, checked by the service).</li>
  *   <li>{@code GET /api/v1/outlets} and {@code GET /api/v1/outlets/{id}}: public.</li>
+ *   <li>Menu browsing: {@code GET /api/v1/outlets/{id}/categories}, {@code GET /api/v1/dishes} and
+ *       {@code GET /api/v1/dishes/{id}}: public. Vendor menu management is under {@code /api/v1/vendor/**}.</li>
  *   <li>everything else: any authenticated user.</li>
  * </ul>
  * Services repeat the role requirement with {@code @PreAuthorize}, so a future controller cannot bypass it.
@@ -144,6 +146,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, COOKIE_AUTH_ENDPOINTS).permitAll()
                         .requestMatchers(HttpMethod.GET, AuthApiPaths.both(AuthApiPaths.CSRF)).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/outlets", "/api/v1/outlets/*").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/outlets/*/categories", "/api/v1/dishes",
+                                "/api/v1/dishes/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
