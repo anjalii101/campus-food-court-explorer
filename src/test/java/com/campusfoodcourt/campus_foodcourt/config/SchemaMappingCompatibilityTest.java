@@ -5,6 +5,7 @@ import com.campusfoodcourt.campus_foodcourt.audit.AdminAuditEvent;
 import com.campusfoodcourt.campus_foodcourt.auth.RefreshToken;
 import com.campusfoodcourt.campus_foodcourt.entity.User;
 import com.campusfoodcourt.campus_foodcourt.menu.Dish;
+import com.campusfoodcourt.campus_foodcourt.menu.MenuCategory;
 import com.campusfoodcourt.campus_foodcourt.outlets.Outlet;
 import com.campusfoodcourt.campus_foodcourt.reviews.Review;
 import com.campusfoodcourt.campus_foodcourt.support.TestDatabase;
@@ -51,18 +52,21 @@ class SchemaMappingCompatibilityTest {
     /** Entities whose tables are created by the current Flyway migrations: every entity in the application. */
     private static final List<Class<?>> MIGRATED_ENTITIES = List.of(
             User.class, RefreshToken.class, Outlet.class, Dish.class, Review.class, VendorApplication.class,
-            AdminAuditEvent.class);
+            AdminAuditEvent.class, MenuCategory.class);
 
     /** Catalogue entities plus User, which the catalogue tables reference by foreign key. */
-    private static final List<Class<?>> CATALOGUE_ENTITIES = List.of(User.class, Outlet.class, Dish.class, Review.class);
+    private static final List<Class<?>> CATALOGUE_ENTITIES = List.of(User.class, Outlet.class, Dish.class, Review.class,
+            MenuCategory.class);
 
-    /** Exact columns of each catalogue table (V4-V6). Hibernate's validator alone would not notice unmapped columns. */
+    /** Exact columns of each catalogue table (V4-V6, V11). Hibernate's validator alone would not notice unmapped columns. */
     private static final Map<String, Set<String>> CATALOGUE_COLUMNS = Map.of(
             "outlets", Set.of("id", "vendor_user_id", "name", "description", "location", "contact_phone",
                     "contact_email", "status", "manually_closed", "version", "created_at", "updated_at"),
             "outlet_operating_hours", Set.of("outlet_id", "day_of_week", "opens_at", "closes_at"),
             "dishes", Set.of("id", "outlet_id", "name", "description", "price_paise", "dietary_type", "available",
-                    "stock_quantity", "image_ref", "deleted_at", "version", "created_at", "updated_at"),
+                    "stock_quantity", "image_ref", "deleted_at", "version", "created_at", "updated_at", "category_id"),
+            "menu_categories", Set.of("id", "outlet_id", "name", "display_order", "version", "created_at",
+                    "updated_at"),
             "reviews", Set.of("id", "user_id", "dish_id", "rating", "review_text", "created_at", "updated_at"));
 
     private static DataSource cleanDatabase;
@@ -78,7 +82,7 @@ class SchemaMappingCompatibilityTest {
     void migrationsApplyCleanlyToAnEmptyDatabase() {
         assertThat(firstMigration.success).isTrue();
         assertThat(firstMigration.migrations).extracting(m -> m.version)
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(firstMigration.migrations).extracting(m -> m.filepath)
                 .anyMatch(p -> p.endsWith("V4__create_outlets.sql"))
                 .anyMatch(p -> p.endsWith("V5__create_dishes.sql"))
@@ -86,7 +90,17 @@ class SchemaMappingCompatibilityTest {
                 .anyMatch(p -> p.endsWith("V7__add_user_account_status.sql"))
                 .anyMatch(p -> p.endsWith("V8__add_account_deactivated_revocation_reason.sql"))
                 .anyMatch(p -> p.endsWith("V9__add_user_token_version.sql"))
-                .anyMatch(p -> p.endsWith("V10__create_vendor_applications.sql"));
+                .anyMatch(p -> p.endsWith("V10__create_vendor_applications.sql"))
+                .anyMatch(p -> p.endsWith("V11__create_menu_categories.sql"));
+    }
+
+    @Test
+    void priceCeilingIsAddedNotValidSoExistingRowsAreNeverScanned() {
+        // NOT VALID (V11): PostgreSQL records the constraint as not validated. It is enforced for new and updated rows
+        // (MenuSchemaConstraintsTest) but the migration never checked existing rows, so it cannot fail on old data.
+        Boolean validated = new JdbcTemplate(cleanDatabase).queryForObject("select convalidated from pg_constraint"
+                + " where conname = 'ck_dishes_price_max' and conrelid = 'dishes'::regclass", Boolean.class);
+        assertThat(validated).isFalse();
     }
 
     @Test
@@ -131,6 +145,7 @@ class SchemaMappingCompatibilityTest {
                     "outlet_operating_hours",
                     metadata.getCollectionBinding(Outlet.class.getName() + ".operatingHours").getCollectionTable(),
                     "dishes", metadata.getEntityBinding(Dish.class.getName()).getTable(),
+                    "menu_categories", metadata.getEntityBinding(MenuCategory.class.getName()).getTable(),
                     "reviews", metadata.getEntityBinding(Review.class.getName()).getTable());
 
             JdbcTemplate jdbc = new JdbcTemplate(cleanDatabase);

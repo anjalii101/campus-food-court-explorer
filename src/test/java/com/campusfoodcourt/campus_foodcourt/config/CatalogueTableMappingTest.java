@@ -2,6 +2,7 @@ package com.campusfoodcourt.campus_foodcourt.config;
 
 import com.campusfoodcourt.campus_foodcourt.menu.Dish;
 import com.campusfoodcourt.campus_foodcourt.menu.DishRepository;
+import com.campusfoodcourt.campus_foodcourt.menu.MenuCategory;
 import com.campusfoodcourt.campus_foodcourt.outlets.Outlet;
 import com.campusfoodcourt.campus_foodcourt.outlets.OutletRepository;
 import com.campusfoodcourt.campus_foodcourt.reviews.Review;
@@ -68,6 +69,7 @@ class CatalogueTableMappingTest extends AbstractIntegrationTest {
 
         assertThat(byTable.get("outlets")).containsExactly(Outlet.class.getName());
         assertThat(byTable.get("dishes")).containsExactly(Dish.class.getName());
+        assertThat(byTable.get("menu_categories")).containsExactly(MenuCategory.class.getName());
         assertThat(byTable.get("reviews")).containsExactly(Review.class.getName());
     }
 
