@@ -274,10 +274,12 @@ migration was changed.
 **`admin_audit_events`**: `action` and `target_type` CHECKs, a CHECK that each action has its own target type, the
 actor foreign key, and indexes on (target_type, target_id, occurred_at) and (actor_user_id, occurred_at).
 
-### Deferred: a CHECK on `users.role` (future V11)
+### Deferred: a CHECK on `users.role` (a future migration)
 
 `users.role` has no CHECK constraint yet. Adding one would make a migration fail if any persistent database contains
-an unexpected value, and those values have not been inspected. V11 will be designed only after a separately approved,
+an unexpected value, and those values have not been inspected. V11 was used by menu management (Milestone 4,
+docs/menu-management.md), so this check will take the next free version number. It will be designed only after a
+separately approved,
 **read-only** check of each database, run by the owner:
 
 ```sql
@@ -286,7 +288,7 @@ SELECT role, count(*) FROM users GROUP BY role ORDER BY role;
 ROLLBACK;
 ```
 
-It returns counts only, no personal data. If it shows only the three known roles, V11 can add
+It returns counts only, no personal data. If it shows only the three known roles, that migration can add
 `CHECK (role IN ('ROLE_USER','ROLE_VENDOR','ROLE_ADMIN'))`. Otherwise the fallback is `ADD CONSTRAINT … NOT VALID`
 (which enforces new writes only), a reviewed clean-up, then `VALIDATE CONSTRAINT`.
 
@@ -296,4 +298,4 @@ It returns counts only, no personal data. If it shows only the three known roles
 - An HTTP API for account status (suspend/deactivate users) and for reading the audit trail.
 - Menus, ordering and reviews (later milestones). The `ROLE_USER` capabilities that vendors inherit are therefore
   mostly future ones.
-- The `users.role` CHECK (V11, see above).
+- The `users.role` CHECK (a future migration, see above).
