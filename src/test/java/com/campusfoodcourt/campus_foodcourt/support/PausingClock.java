@@ -6,6 +6,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PausingClock extends Clock {
 
     private volatile Pause pause;
+    private final List<Pause> additionalPauses = new CopyOnWriteArrayList<>();
 
     public Pause newPause() {
         Pause p = new Pause(null);
@@ -35,11 +38,24 @@ public final class PausingClock extends Clock {
         return p;
     }
 
+    /**
+     * Like {@link #newPauseWhenCalledFrom}, but keeps the current pause active instead of replacing it, so that two
+     * operations (each bound to its own thread) can be held at once. Cleared by {@link #releaseAll()}, which tests using
+     * it must call after each test.
+     */
+    public Pause addPauseWhenCalledFrom(Class<?> caller) {
+        Pause p = new Pause(caller.getName());
+        additionalPauses.add(p);
+        return p;
+    }
+
     public void releaseAll() {
         Pause p = pause;
         if (p != null) {
             p.release();
         }
+        additionalPauses.forEach(Pause::release);
+        additionalPauses.clear();
     }
 
     @Override
@@ -47,6 +63,9 @@ public final class PausingClock extends Clock {
         Pause p = pause;
         if (p != null) {
             p.pauseIfBound();
+        }
+        for (Pause additional : additionalPauses) {
+            additional.pauseIfBound();
         }
         return Instant.now();
     }
