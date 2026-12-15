@@ -4,7 +4,7 @@ A campus food ordering platform designed to simplify food discovery and ordering
 
 The project is being developed as a **Java Spring Boot backend with a React and TypeScript frontend planned**, using PostgreSQL for persistent storage.
 
-> **Project status:** In active development. The backend foundation, authentication, database design, vendor onboarding, and outlet management are under implementation. Menu management, ordering workflows, frontend integration, and deployment are planned milestones.
+> **Project status:** In active development. The backend foundation, authentication, database design, vendor onboarding, and outlet management are implemented. Menu management is in progress. Ordering workflows, frontend integration, and deployment are planned milestones.
 
 ## Overview
 
@@ -111,7 +111,18 @@ Key architectural principles:
 - Vendor ownership enforcement.
 - Public response restrictions to avoid exposing private account information.
 
-### 5. Administrative Audit
+### 5. Menu Management
+
+- Outlet-specific menu categories with a display order.
+- Dish creation, editing and soft deletion by the outlet's vendor.
+- Prices in integer paise, up to Rs 10,000.
+- Availability and stock managed independently.
+- Public menu browsing and dish search with filters, stable sorting and pagination.
+- Exact stock counts kept private; students see only whether a dish can be ordered.
+
+See [docs/menu-management.md](docs/menu-management.md).
+
+### 6. Administrative Audit
 
 - Administrative audit-event persistence.
 - Append-only audit records.
@@ -145,8 +156,9 @@ The project is being developed incrementally.
 |---|---|---|
 | M1 | Backend foundation and authentication | Completed |
 | M2 | Database foundation and catalogue entities | Completed |
-| M3 | Vendor onboarding, administration and outlet management | In progress |
-| M4 | Menu and dish management | Planned |
+| M3 | Vendor onboarding, administration and outlet management | Completed |
+| M4 | Menu and dish management | In progress |
+| — | OpenAPI (springdoc) API documentation, a separate step after M4 | Planned |
 | M5 | Cart and checkout | Planned |
 | M6 | Order lifecycle, payments and tracking | Planned |
 | M7 | Reviews, analytics and administrative operations | Planned |
