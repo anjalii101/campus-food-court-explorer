@@ -3,8 +3,12 @@ package com.campusfoodcourt.campus_foodcourt.exception;
 import com.campusfoodcourt.campus_foodcourt.auth.InvalidRefreshTokenException;
 import com.campusfoodcourt.campus_foodcourt.auth.RefreshTokenCookies;
 import com.campusfoodcourt.campus_foodcourt.auth.SuspendedAccountRefreshException;
+import com.campusfoodcourt.campus_foodcourt.common.SqlStates;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -32,6 +36,8 @@ import java.util.Map;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private final RefreshTokenCookies refreshTokenCookies;
 
@@ -100,6 +106,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return handleConflict(ConflictException.staleVersion());
     }
 
+    /**
+     * PostgreSQL aborted the transaction to break a deadlock (SQLSTATE {@value SqlStates#DEADLOCK_DETECTED}). Nothing was
+     * changed, and the request can be retried unchanged, so this is a 409 {@code CONCURRENT_UPDATE} rather than
+     * {@code STALE_VERSION} (the client's version may well be current). Every other pessimistic locking failure (for
+     * example a lock or statement timeout) is rethrown untouched and keeps its previous handling (a generic 500).
+     */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    ProblemDetail handlePessimisticLockingFailure(PessimisticLockingFailureException e) {
+        if (!SqlStates.hasSqlState(e, SqlStates.DEADLOCK_DETECTED)) {
+            throw e;
+        }
+        log.warn("Transaction aborted by a database deadlock; answered 409 CONCURRENT_UPDATE");
+        return handleConflict(ConflictException.concurrentUpdate());
+    }
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(@NonNull MethodArgumentNotValidException ex,
                                                                   @NonNull HttpHeaders headers,
@@ -108,7 +129,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Request validation failed");
         Map<String, String> errors = new LinkedHashMap<>();
         for (FieldError error : ex.getBindingResult().getFieldErrors()) {
-            errors.putIfAbsent(error.getField(), error.getDefaultMessage());
+            // A value that could not even be converted (e.g. ?sort=FOO) has a framework message naming Java types;
+            // it is replaced by a fixed text so no internals reach the client.
+            errors.putIfAbsent(error.getField(),
+                    error.isBindingFailure() ? "has an invalid value" : error.getDefaultMessage());
         }
         problem.setProperty("errors", errors);
         return ResponseEntity.badRequest().body(problem);
