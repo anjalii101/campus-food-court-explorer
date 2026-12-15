@@ -13,12 +13,23 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** A dish on an outlet's menu (table dishes, migration V5). */
+/** A dish on an outlet's menu (table dishes, migrations V5 and V11). */
 @Entity
 @Table(name = "dishes")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Dish {
+
+    /**
+     * Highest accepted price: Rs 10,000 (API validation, and CHECK ck_dishes_price_max in V11 for every dish that is not
+     * soft-deleted). A dish stored above it before V11 can still be read and soft-deleted, but not otherwise changed
+     * until it is repriced.
+     */
+    public static final long MAX_PRICE_PAISE = 1_000_000L;
+    /** Highest stock quantity the API accepts; the column itself only forbids negative values. */
+    public static final int MAX_STOCK_QUANTITY = 100_000;
+    public static final int MAX_NAME_LENGTH = 120;
+    public static final int MAX_DESCRIPTION_LENGTH = 1000;
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -29,13 +40,21 @@ public class Dish {
     @JoinColumn(name = "outlet_id", nullable = false, updatable = false)
     private Outlet outlet;
 
-    @Column(name = "name", nullable = false, length = 120)
+    /**
+     * Menu category of the same outlet, or {@code null} when uncategorised. A plain id: the composite foreign key
+     * {@code (outlet_id, category_id)} (V11) shares {@code outlet_id} with the outlet association, which a second JPA
+     * association could not map cleanly. The database guarantees the category belongs to this dish's outlet.
+     */
+    @Column(name = "category_id")
+    private UUID categoryId;
+
+    @Column(name = "name", nullable = false, length = MAX_NAME_LENGTH)
     private String name;
 
-    @Column(name = "description", length = 1000)
+    @Column(name = "description", length = MAX_DESCRIPTION_LENGTH)
     private String description;
 
-    /** Exact price in paise (Rs 1 = 100 paise). Always > 0. */
+    /** Exact price in paise (Rs 1 = 100 paise). Between 1 and {@link #MAX_PRICE_PAISE}. */
     @Column(name = "price_paise", nullable = false)
     private long pricePaise;
 
@@ -70,7 +89,7 @@ public class Dish {
     public Dish(Outlet outlet, String name, long pricePaise, DietaryType dietaryType, Clock clock) {
         this.outlet = Objects.requireNonNull(outlet, "outlet");
         this.name = Preconditions.requireNonBlank(name, "name");
-        this.pricePaise = requirePositivePrice(pricePaise);
+        this.pricePaise = requireValidPrice(pricePaise);
         this.dietaryType = Objects.requireNonNull(dietaryType, "dietaryType");
         this.available = true;
         this.createdAt = Timestamps.now(clock);
@@ -84,6 +103,23 @@ public class Dish {
 
     public boolean isDeleted() {
         return deletedAt != null;
+    }
+
+    /**
+     * Whether students can currently get this dish: not deleted, switched on by the vendor, and either stock is not
+     * tracked or at least one unit is left. This is the only availability the public ever sees; the exact stock
+     * quantity stays private to the vendor. {@code DishSpecifications.availableForOrdering} is the same rule in SQL.
+     * Whether the outlet is open right now is a separate question (ordering, a later milestone).
+     */
+    public boolean isAvailableForOrdering() {
+        return !isDeleted() && available && (stockQuantity == null || stockQuantity > 0);
+    }
+
+    /** Moves the dish into a category of its outlet, or out of every category with {@code null}. */
+    public void assignCategory(UUID newCategoryId, Clock clock) {
+        requireNotDeleted();
+        this.categoryId = newCategoryId;
+        touch(clock);
     }
 
     public void rename(String newName, Clock clock) {
@@ -100,7 +136,7 @@ public class Dish {
 
     public void changePrice(long newPricePaise, Clock clock) {
         requireNotDeleted();
-        this.pricePaise = requirePositivePrice(newPricePaise);
+        this.pricePaise = requireValidPrice(newPricePaise);
         touch(clock);
     }
 
@@ -154,9 +190,12 @@ public class Dish {
         this.updatedAt = this.deletedAt;
     }
 
-    private static long requirePositivePrice(long paise) {
+    private static long requireValidPrice(long paise) {
         if (paise <= 0) {
             throw new IllegalArgumentException("price must be greater than zero paise: " + paise);
+        }
+        if (paise > MAX_PRICE_PAISE) {
+            throw new IllegalArgumentException("price must be at most " + MAX_PRICE_PAISE + " paise: " + paise);
         }
         return paise;
     }
